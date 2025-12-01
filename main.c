@@ -19,7 +19,11 @@
 #endif
 
 #include "sokol_app.h"
+#ifdef USE_FIXED_HEADER
+#include "sokol_gfx_fixed.h"
+#else
 #include "sokol_gfx.h"
+#endif
 #include "sokol_glue.h"
 #include "sokol_log.h"
 

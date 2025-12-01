@@ -15,10 +15,10 @@ Rendering to a small render target **with depth-stencil attachment**, then rende
 ## Steps to Reproduce
 
 ```bash
-git clone https://github.com/user/sokol-depth-stencil-bug
+git clone https://github.com/etherbound-dev/sokol-depth-stencil-bug
 cd sokol-depth-stencil-bug
-make
-./repro
+make && ./repro      # Bug: ~1% coverage (200x200 clipped)
+make fixed           # Fix: 100% coverage (full gradient)
 ```
 
 All headers (sokol + stb) are included in the repo.
@@ -76,35 +76,39 @@ sg_draw(0, 6, 1);  // <-- This draw is clipped to 200x200!
 sg_end_pass();
 ```
 
-## Analysis
+## Root Cause
 
-Looking at `_sg_attachments_dim()` in sokol_gfx.h:
+The GL backend uses a **single shared FBO** (`_sg.gl.fb`) for all offscreen passes. In `_sg_gl_begin_pass()`:
 
 ```c
-_SOKOL_PRIVATE _sg_dimi_t _sg_attachments_dim(const _sg_attachments_ptrs_t* atts_ptrs) {
-    if (atts_ptrs->ds_view) {
-        return _sg_image_view_dim(atts_ptrs->ds_view);  // Prioritizes depth-stencil!
-    } else {
-        return _sg_image_view_dim(atts_ptrs->color_views[0]);
-    }
+glBindFramebuffer(GL_FRAMEBUFFER, _sg.gl.fb);
+// attaches color views...
+if (atts->ds_view) {
+    // attaches depth-stencil...
+}
+// BUT: never detaches old attachments when not present!
+```
+
+When rendering to a pass WITH depth-stencil, the 200x200 depth-stencil is attached to the FBO. On the subsequent pass WITHOUT depth-stencil, **the old attachment is never detached** - it remains bound.
+
+OpenGL FBOs are constrained by their smallest attachment. Even though `glViewport`/`glScissor` are set correctly, the FBO still has the 200x200 depth-stencil attached, causing the clipping.
+
+## Proposed Fix
+
+In `_sg_gl_begin_pass()`, explicitly detach unused attachments:
+
+```c
+// After attaching color views, detach unused slots:
+for (int i = atts->num_color_views; i < SG_MAX_COLOR_ATTACHMENTS; i++) {
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0 + i, GL_TEXTURE_2D, 0, 0);
+}
+
+// After the ds_view block, add else to detach:
+if (atts->ds_view) {
+    // ... existing attachment code ...
+} else {
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_TEXTURE_2D, 0, 0);
 }
 ```
 
-The pass dimensions are taken from the depth-stencil attachment if present. However, this doesn't explain why subsequent passes (without depth-stencil) are affected.
-
-The GL state is correctly set in `_sg_gl_begin_pass()`:
-```c
-glViewport(0, 0, _sg.cur_pass.dim.width, _sg.cur_pass.dim.height);
-glScissor(0, 0, _sg.cur_pass.dim.width, _sg.cur_pass.dim.height);
-```
-
-Yet the clipping persists. This suggests either:
-1. A sokol state cache inconsistency
-2. A driver bug where FBO attachment changes don't fully propagate
-3. Some GL state not being properly reset between passes
-
-## Workaround
-
-Don't mix render targets with and without depth-stencil attachments in the same frame. Either:
-- Always include depth-stencil (even if unused)
-- Never include depth-stencil
+The fixed header is included as `sokol_gfx_fixed.h` - run `make fixed` to verify.

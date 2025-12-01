@@ -8,13 +8,19 @@ LIBS = -lX11 -lXi -lXcursor -lGL -ldl -lm -lpthread
 
 all: repro
 
-repro: main.c
-	$(CC) $(CFLAGS) -o $@ $< $(LIBS)
+repro: main.c sokol_gfx.h
+	$(CC) $(CFLAGS) -o $@ main.c $(LIBS)
+
+repro_fixed: main.c sokol_gfx_fixed.h
+	$(CC) $(CFLAGS) -DUSE_FIXED_HEADER -o $@ main.c $(LIBS)
 
 clean:
-	rm -f repro result.png
+	rm -f repro repro_fixed result.png
 
 run: repro
 	./repro
 
-.PHONY: all clean run
+fixed: repro_fixed
+	./repro_fixed
+
+.PHONY: all clean run fixed
